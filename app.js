@@ -12,8 +12,32 @@ if(!C.some(c=>c.id===course))course=1;
 const row=id=>rows[id]?.value;
 const purchased=id=>Object.entries(rows).filter(([k,v])=>k.startsWith("purchase-")&&v.value?.ingredient===id&&Number.isFinite(v.value.amount)&&v.value.amount>0);
 const bought=id=>purchased(id).reduce((n,[k,v])=>n+v.value.amount,0);
-const remaining=a=>Math.max(0,Math.round((a.total-bought(a.id))*100)/100);
-const complete=a=>a.uses.length>1?remaining(a)===0:row("item-"+a.id)===true;
+const round=n=>Math.max(0,Math.round(n*100)/100);
+// Explicit allocations belong to the chosen dish. Unassigned family stock is distributed in service order.
+function coverage(a){
+ const left=Object.fromEntries(a.uses.map(c=>[c.id,c.ingredients[a.id]]));let pool=0;
+ for(const [,r] of purchased(a.id)){
+  let unused=r.value.amount;
+  const alloc=r.value.allocations;
+  if(alloc&&typeof alloc==="object")for(const c of a.uses){
+   const n=Number(alloc[c.id]);if(!Number.isFinite(n)||n<=0)continue;
+   const assigned=Math.min(n,unused),take=Math.min(assigned,left[c.id]);
+   left[c.id]=round(left[c.id]-take);unused=round(unused-take);
+  }
+  pool+=unused;
+ }
+ for(const c of a.uses){const n=Math.min(pool,left[c.id]);left[c.id]=round(left[c.id]-n);pool=round(pool-n);}
+ return left;
+}
+const remaining=(a,c=null)=>{const left=coverage(a);return c?left[c.id]||0:round(Object.values(left).reduce((x,y)=>x+y,0));};
+const complete=(a,c=null)=>a.uses.length>1?remaining(a,c)===0:row("item-"+a.id)===true;
+function teamLabel(c){return row("team-"+c.id)?.names||c.tag;}
+function makeAllocation(a,amount,own,scope){
+ const left=coverage(a),alloc={};let rest=amount;
+ const order=own?[own,...(scope==="all"?a.uses.filter(c=>c.id!==own.id):[])]:a.uses;
+ for(const c of order){const n=Math.min(rest,left[c.id]||0);if(n>0)alloc[c.id]=round(n);rest=round(rest-n);}
+ return alloc;
+}
 const current=()=>C.find(c=>c.id===course);
 function toast(t){$("#notice").textContent=t;$("#notice").hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("#notice").hidden=true,6000);}
 function status(s,ok){$("#status").textContent=s;$("#status").classList.toggle("online",ok);}
@@ -55,26 +79,26 @@ function button(text,action,id="",cls=""){return '<button type="button" class="'
 function tabs(items,val,action){return '<div class="tabs">'+items.map(([id,label])=>'<button type="button" data-action="'+action+'" data-id="'+esc(id)+'" class="'+(String(id)===String(val)?"active":"")+'">'+esc(label)+'</button>').join("")+'</div>';}
 function courseTabs(){return '<div class="meal-grid">'+C.map(c=>button(c.tag,"course",c.id,c.id===course?"active":"secondary")).join("")+'</div>';}
 function overview(){
- const claims=C.filter(c=>row("team-"+c.id)).length, checks=all.filter(complete).length, tasks=C.reduce((n,c)=>n+c.steps.filter((s,j)=>row("task-"+c.id+"-"+j)===true).length,0), total=C.reduce((n,c)=>n+c.steps.length,0);
+ const claims=C.filter(c=>row("team-"+c.id)).length, checks=all.filter(a=>complete(a)).length, tasks=C.reduce((n,c)=>n+c.steps.filter((s,j)=>row("task-"+c.id+"-"+j)===true).length,0), total=C.reduce((n,c)=>n+c.steps.length,0);
  return '<section class="overview"><div><small>ÉQUIPES</small><strong>'+claims+'/4</strong>'+meter(claims,4)+'</div><div><small>ÉPICERIE</small><strong>'+checks+'/'+all.length+'</strong>'+meter(checks,all.length)+'</div><div><small>PRÉPARATIONS</small><strong>'+tasks+'/'+total+'</strong>'+meter(tasks,total)+'</div></section>';
 }
 function teams(){
  return '<h2>Qui prépare quoi?</h2><p class="muted">Choisis ton plat et inscris vos prénoms.</p><div class="quick-start">'+button("Voir toute l’épicerie","shop-course","all","primary full")+'<small>Avant de magasiner, indique ce que tu as déjà chez toi.</small></div>'+C.map(c=>{
- const t=row("team-"+c.id), items=all.filter(a=>a.uses.some(x=>x.id===c.id)), n=items.filter(complete).length, steps=c.steps.filter((x,j)=>row("task-"+c.id+"-"+j)===true).length;
+ const t=row("team-"+c.id), items=all.filter(a=>a.uses.some(x=>x.id===c.id)), n=items.filter(a=>complete(a,c)).length, steps=c.steps.filter((x,j)=>row("task-"+c.id+"-"+j)===true).length;
  return '<article class="course"><div class="eyebrow">ÉQUIPE '+c.id+' · '+esc(c.tag)+' · '+esc(c.time)+'</div><h3>'+esc(c.name)+'</h3><p>'+esc(c.description)+'</p><div class="team-line"><span class="pill '+(t?"taken":"")+'">'+(t?"Responsables : "+esc(t.names):"Équipe libre")+'</span></div>'+(t?'<div class="muted small-progress">Épicerie : '+n+'/'+items.length+' · Préparation : '+steps+'/'+c.steps.length+'</div>':'')+'<div class="actions team-actions">'+(t?'':button("Choisir ce plat","claim",c.id,"primary full"))+button("Épicerie","shop-course",c.id,"secondary")+button("Recette et étapes","view",c.id,"secondary")+(t?button("Libérer le plat","release",c.id,"subtle"):'')+'</div></article>';
  }).join("");
 }
 function groceryItem(a,c){
- const id=a.id,[name,cat,u]=I[id],shared=a.uses.length>1,done=complete(a),need=c?c.ingredients[id]:a.total;
- if(!shared)return '<label class="item '+(done?"done":"")+'"><input type="checkbox" aria-label="'+esc(name)+' : disponible" data-check="item" data-id="'+id+'" '+(done?"checked":"")+'><span><b>'+esc(name)+'</b><small>'+qty(need,u)+(c?"":" · "+esc(a.uses[0].tag))+'</small></span><span class="item-state">'+(done?"✓ Réglé":"À fournir")+'</span></label>';
- const rem=remaining(a),totalBought=bought(id);
- return '<div class="shared-item '+(done?"done":"")+'"><div class="item-top"><div><b>'+esc(name)+'</b><small>Partagé · '+a.uses.length+' plats'+(c?" · Ce plat utilise "+qty(need,u):"")+'</small></div><span class="pill '+(done?"taken":"")+'">'+(done?"✓ Réglé":qty(rem,u)+" manque")+'</span></div><small>'+qty(totalBought,u)+' disponible / '+qty(a.total,u)+' au total</small>'+meter(Math.min(totalBought,a.total),a.total)+'<div class="actions quick-buy">'+(done?button("Voir / corriger","purchase",id,"secondary"):button("J’ai déjà","have",id,"secondary")+button("J’ai acheté","purchase",id,"primary"))+'</div></div>';
+ const id=a.id,[name,cat,u]=I[id],shared=a.uses.length>1,done=complete(a,c),need=c?c.ingredients[id]:a.total;
+ if(!shared)return '<label class="item '+(done?"done":"")+'"><input type="checkbox" aria-label="'+esc(name)+' : disponible" data-check="item" data-id="'+id+'" '+(done?"checked":"")+'><span><b>'+esc(name)+'</b><small>'+qty(need,u)+(c?"":" · "+esc(a.uses[0].tag))+'</small></span><span class="item-state">'+(done?"✓ Réglé":"")+'</span></label>';
+ const rem=remaining(a,c),family=remaining(a),extra=round(family-rem);
+ return '<button type="button" class="shared-check item '+(done?"done":"")+'" data-action="purchase" data-id="'+id+'" aria-label="'+esc(name)+(done?" : réglé, voir les quantités":" : indiquer la quantité")+'"><span class="check-square '+(done?"checked":"")+'">'+(done?"✓":"")+'</span><span class="check-text"><b>'+esc(name)+'</b><small>'+qty(need,u)+' · Partagé'+(done?"":' · '+qty(rem,u)+' à fournir')+'</small>'+(c&&extra>0?'<small>'+qty(extra,u)+' manque aussi aux autres plats</small>':'')+'</span><span class="item-state">'+(done?"✓ Réglé":"›")+'</span></button>';
 }
 function groceries(){
  const c=shopping==="all"||shopping==="shared"?null:C.find(c=>String(c.id)===shopping);
- const list=shopping==="shared"?common:c?all.filter(a=>a.uses.some(x=>x.id===c.id)):all, left=list.filter(a=>!complete(a)), visible=onlyMissing?left:list;
+ const list=shopping==="shared"?common:c?all.filter(a=>a.uses.some(x=>x.id===c.id)):all, left=list.filter(a=>!complete(a,c)), visible=onlyMissing?left:list;
  const cats=[...new Set(visible.map(a=>I[a.id][1]))];
- return '<h2>Épicerie</h2><div class="quick-start"><b>1. Ce que j’ai déjà</b><small>Coche les aliments disponibles chez toi ou ajoute leur quantité.</small><b>2. Ce que j’achète</b><small>Fais seulement les achats qui manquent. Tout se met à jour pour les autres.</small></div><div class="meal-grid shopping-grid">'+button("Liste totale","shopping","all",shopping==="all"?"active total":"secondary total")+C.map(x=>button(x.tag,"shopping",x.id,shopping===String(x.id)?"active":"secondary")).join("")+'</div><div class="summary-line"><b>'+left.length+' ingrédient'+(left.length!==1?"s":"")+' à fournir</b><small>'+list.filter(complete).length+' sur '+list.length+' réglés</small>'+meter(list.filter(complete).length,list.length)+'</div>'+tabs([["all","Toute la liste"],["missing","Seulement ce qui manque"]],onlyMissing?"missing":"all","missing")+(visible.length?cats.map(cat=>'<section class="category"><h3>'+esc(cat)+'</h3>'+visible.filter(a=>I[a.id][1]===cat).map(a=>groceryItem(a,c)).join("")+'</section>').join(""):'<article class="course"><h3>Tout est prêt!</h3><p>Il ne reste rien à acheter. Les autres ont peut-être déjà tout fourni!</p></article>');
+ return '<h2>Épicerie</h2><p class="muted">Coche ce que tu as ou ce que tu achètes. Pour un aliment partagé, indique la quantité et choisis si tu aides les autres plats.</p><div class="meal-grid shopping-grid">'+button("Liste totale","shopping","all",shopping==="all"?"active total":"secondary total")+C.map(x=>button(x.tag,"shopping",x.id,shopping===String(x.id)?"active":"secondary")).join("")+'</div>'+(c?'<div class="selected-meal"><b>'+esc(c.name)+'</b><small>'+esc(teamLabel(c))+'</small></div>':'')+'<div class="summary-line"><b>'+left.length+' ingrédient'+(left.length!==1?"s":"")+' à fournir</b><small>'+list.filter(a=>complete(a,c)).length+' sur '+list.length+' réglés</small>'+meter(list.filter(a=>complete(a,c)).length,list.length)+'</div>'+tabs([["all","Toute la liste"],["missing","Ce qui manque"]],onlyMissing?"missing":"all","missing")+(visible.length?cats.map(cat=>'<section class="category"><h3>'+esc(cat)+'</h3>'+visible.filter(a=>I[a.id][1]===cat).map(a=>groceryItem(a,c)).join("")+'</section>').join(""):'<article class="course"><h3>Tout est prêt!</h3><p>Il ne reste rien à acheter pour cette liste.</p></article>');
 }
 const phaseName={"24":"24 décembre · À l’avance","25":"25 décembre · Mise en place","service":"25 décembre · Service"};
 function preparation(recipe=false){
@@ -94,20 +118,34 @@ function render(){
 }
 function navigate(p){page=p;render();window.scrollTo({top:0,behavior:"instant"});}
 function setCourse(id){course=Number(id);localStorage.setItem("bistro-course",String(course));render();}
-function purchaseDialog(id,source="bought"){
+function chooseScope(scope){
+ const f=$("#purchase-form"),a=all.find(x=>x.id===f.dataset.id),own=C.find(c=>String(c.id)===f.dataset.own);
+ if(!a)return;
+ f.dataset.scope=scope;
+ const max=scope==="own"&&own?remaining(a,own):remaining(a);
+ $("#purchase-amount").value=max||"";
+ $("#purchase-amount").max=scope==="own"?String(max):"100000";
+ $("#purchase-scope-own").classList.toggle("chosen",scope==="own");
+ $("#purchase-scope-all").classList.toggle("chosen",scope==="all");
+ $("#purchase-scope-own").setAttribute("aria-pressed",String(scope==="own"));
+ $("#purchase-scope-all").setAttribute("aria-pressed",String(scope==="all"));
+}
+function purchaseDialog(id){
  const a=all.find(x=>x.id===id);if(!a||a.uses.length<2)return;
- const [name,cat,u]=I[id];
+ const [name,cat,u]=I[id],own=a.uses.find(c=>String(c.id)===shopping),mine=own?remaining(a,own):0,whole=remaining(a),extra=round(whole-mine);
+ const f=$("#purchase-form");f.dataset.id=id;f.dataset.own=own?String(own.id):"";
  $("#purchase-title").textContent=name;
- $("#purchase-form").dataset.source=source;
- $("#purchase-heading").textContent=source==="home"?"J’ai déjà à la maison":"J’ai acheté";
- $("#purchase-detail").textContent=qty(remaining(a),u)+" à acheter pour toute la famille (sur "+qty(a.total,u)+").";
- $("#purchase-uses").innerHTML=a.uses.map(c=>'<div class="ingredient-line"><span>'+esc(c.tag)+'</span><b>'+qty(c.ingredients[id],u)+'</b></div>').join("");
+ $("#purchase-detail").textContent=own?(mine?qty(mine,u)+" pour ton plat.":"Ton plat est réglé.")+" "+(extra?qty(extra,u)+" manque aux autres.":""):"Il manque "+qty(whole,u)+" pour toute la famille.";
+ const other=a.uses.filter(c=>(!own||c.id!==own.id)&&remaining(a,c)>0);
+ $("#purchase-uses").innerHTML=other.length?'<small>'+(own?"Il en manque aussi à :":"Répartition des besoins restants :")+'</small>'+other.map(c=>'<div class="ingredient-line"><span>'+esc(teamLabel(c))+'</span><b>'+qty(remaining(a,c),u)+'</b></div>').join(""):"";
  $("#purchase-unit").textContent=u;
- $("#purchase-amount").value=remaining(a)>0?remaining(a):"";
- $("#purchase-name").value=localStorage.getItem("bistro-buyer")||"";
- $("#purchase-form").dataset.id=id;
- $("#purchase-amount").disabled=remaining(a)===0;$("#purchase-submit").hidden=remaining(a)===0;$("#purchase-amount-label").hidden=remaining(a)===0;$("#purchase-buyer").hidden=remaining(a)===0;
- $("#purchase-history").innerHTML=purchased(id).map(([k,v])=>'<div class="ingredient-line"><span>'+esc(v.value.by||"Famille")+' · '+(v.value.source==="home"?"Déjà à la maison":"Acheté")+' · '+qty(v.value.amount,u)+'</span>'+button("Annuler","undo-purchase",k,"subtle")+'</div>').join("")||'<p class="muted">Aucun achat enregistré.</p>';
+ $("#purchase-scope").hidden=!(own&&mine>0&&extra>0);
+ $("#purchase-scope-own").textContent="Mon plat · "+qty(mine,u);
+ $("#purchase-scope-all").textContent="Tous les plats · "+qty(whole,u);
+ $("#purchase-name").value=localStorage.getItem("bistro-buyer")||(own?row("team-"+own.id)?.names||"":"");
+ chooseScope(own&&mine>0?"own":"all");
+ $("#purchase-amount").disabled=whole===0;$("#purchase-submit").hidden=whole===0;$("#purchase-amount-label").hidden=whole===0;$("#purchase-buyer").hidden=whole===0;
+ $("#purchase-history").innerHTML=purchased(id).map(([k,v])=>'<div class="ingredient-line"><span>'+esc(v.value.by||"Famille")+' · '+qty(v.value.amount,u)+'</span>'+button("Annuler","undo-purchase",k,"subtle")+'</div>').join("")||'<p class="muted">Aucune quantité enregistrée.</p>';
  $("#purchase-dialog").showModal();
 }
 document.addEventListener("click",async e=>{
@@ -122,8 +160,9 @@ document.addEventListener("click",async e=>{
  if(action==="view"){setCourse(id);phase="all";navigate("recipes");return;}
  if(action==="claim"){$("#team-form").dataset.id=id;$("#team-title").textContent=C.find(c=>c.id===Number(id)).name;$("#team-names").value="";$("#team-dialog").showModal();return;}
  if(action==="release"){if(confirm("Libérer cette équipe pour les autres ?"))await write("DELETE","team-"+id);return;}
- if(action==="purchase"||action==="have"){purchaseDialog(id,action==="have"?"home":"bought");return;}
- if(action==="undo-purchase"){if(confirm("Annuler cet achat ? La quantité redeviendra nécessaire.")){const item=$("#purchase-form").dataset.id;$("#purchase-dialog").close();if(await write("DELETE",id))purchaseDialog(item);}return;}
+ if(action==="purchase"){purchaseDialog(id);return;}
+ if(action==="scope"){chooseScope(id);return;}
+ if(action==="undo-purchase"){if(confirm("Annuler cette quantité ? Les listes seront recalculées.")){const item=$("#purchase-form").dataset.id;$("#purchase-dialog").close();if(await write("DELETE",id))purchaseDialog(item);}return;}
  if(action==="close"){b.closest("dialog").close();render();return;}
  if(action==="refresh"){await sync(true);return;}
 });
@@ -137,11 +176,13 @@ $("#team-form").addEventListener("submit",async e=>{
  $("#team-dialog").close();if(await write("POST","team-"+id,{names})){setCourse(id);shopping=String(id);onlyMissing=false;navigate("shopping");toast("Équipe inscrite ! Voici votre épicerie.");}
 });
 $("#purchase-form").addEventListener("submit",async e=>{
- e.preventDefault();const id=e.currentTarget.dataset.id,amount=Number($("#purchase-amount").value),by=$("#purchase-name").value.trim(),source=e.currentTarget.dataset.source||"bought";
- if(!Number.isFinite(amount)||amount<=0||amount>100000){toast("Entre une quantité valide.");return;}
- if(!common.some(a=>a.id===id))return;
+ e.preventDefault();const f=e.currentTarget,id=f.dataset.id,amount=Number($("#purchase-amount").value),by=$("#purchase-name").value.trim(),scope=f.dataset.scope||"all",own=C.find(c=>String(c.id)===f.dataset.own),a=common.find(x=>x.id===id);
+ if(!a||!Number.isFinite(amount)||amount<=0||amount>100000){toast("Entre une quantité valide.");return;}
+ if(!await sync(false)){toast("Vérifie ta connexion avant de confirmer.");return;}
+ if(scope==="own"&&own&&amount>remaining(a,own)){toast("Le besoin de ton plat a changé. Vérifie la quantité restante.");$("#purchase-dialog").close();purchaseDialog(id);return;}
+ const allocations=makeAllocation(a,amount,own,scope);
  localStorage.setItem("bistro-buyer",by);
- $("#purchase-dialog").close();if(await write("POST","purchase-"+crypto.randomUUID(),{ingredient:id,amount,by,source})){toast("Quantité ajoutée pour toute la famille.");}
+ $("#purchase-dialog").close();if(await write("POST","purchase-"+crypto.randomUUID(),{ingredient:id,amount,by,allocations})){toast("Quantité enregistrée. Toutes les listes sont à jour.");}
 });
 localStorage.removeItem("bistro-invite");
 if(location.hash.startsWith("#invite="))history.replaceState(null,"",location.pathname+location.search);
