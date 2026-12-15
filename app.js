@@ -7,7 +7,7 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const qty=(n,u)=>new Intl.NumberFormat("fr-CA",{maximumFractionDigits:2}).format(n)+" "+u;
 const all=Object.keys(I).map(id=>({id,uses:C.filter(c=>id in c.ingredients),total:C.reduce((n,c)=>n+(c.ingredients[id]||0),0)}));
 const common=all.filter(a=>a.uses.length>1);
-let invite=localStorage.getItem("bistro-invite")||"", rows={}, page="teams", course=Number(localStorage.getItem("bistro-course"))||1, shopping="all", phase="all", ready=false,busy=false,lastDraw="",pollBusy=false,session=0;
+let rows={}, page="teams", course=Number(localStorage.getItem("bistro-course"))||1, shopping="all", phase="all", ready=false,busy=false,lastDraw="",pollBusy=null;
 if(!C.some(c=>c.id===course))course=1;
 const row=id=>rows[id]?.value;
 const purchased=id=>Object.entries(rows).filter(([k,v])=>k.startsWith("purchase-")&&v.value?.ingredient===id&&Number.isFinite(v.value.amount)&&v.value.amount>0);
@@ -18,29 +18,30 @@ const current=()=>C.find(c=>c.id===course);
 function toast(t){$("#notice").textContent=t;$("#notice").hidden=false;clearTimeout(toast.timer);toast.timer=setTimeout(()=>$("#notice").hidden=true,6000);}
 function status(s,ok){$("#status").textContent=s;$("#status").classList.toggle("online",ok);}
 async function request(query="",options={}){
- const headers={apikey:apiKey,"x-client-info":invite,Accept:"application/json",...(options.headers||{})};
+ const headers={apikey:apiKey,Accept:"application/json",...(options.headers||{})};
  if(options.body)headers["Content-Type"]="application/json";
  const res=await fetch(endpoint+query,{...options,headers,cache:"no-store"});
  if(!res.ok){const e=new Error("Erreur "+res.status);e.status=res.status;throw e;}
  return res.status===204?null:await res.json().catch(()=>null);
 }
 async function sync(force=false){
- if(!invite||pollBusy)return false;
- pollBusy=true;const run=session;
+ if(pollBusy){await pollBusy;if(!force)return true;}
+ const run=(async()=>{
  try{
   const data=await request("?select=id,value,updated_at&order=id.asc&limit=1000");
-  if(run!==session)return false;
-  if(!Array.isArray(data)||!data.some(r=>r.id==="config")){ready=false;status("Accès refusé",false);if(force)toast("Code d’invitation incorrect ou accès non configuré.");return false;}
+  if(!Array.isArray(data)||!data.some(r=>r.id==="config"))throw new Error("Liste indisponible");
   rows=Object.fromEntries(data.map(r=>[r.id,r]));ready=true;
   status("Synchronisé",true);$("#login").hidden=true;$("#application").hidden=false;
   const snapshot=JSON.stringify(data);
   if(force||(!busy&&!$("#purchase-dialog").open&&!$("#team-dialog").open&&snapshot!==lastDraw)){render();lastDraw=snapshot;}
   return true;
- }catch(e){if(run===session){status("Connexion interrompue",false);if(force)toast("Impossible de joindre la liste partagée. Vérifie ta connexion puis réessaie.");}return false;}
- finally{pollBusy=false;}
+ }catch(e){status("Connexion interrompue",false);if(force)toast("Impossible de joindre la liste partagée. Vérifie ta connexion puis réessaie.");return false;}
+ })();
+ pollBusy=run;
+ try{return await run;}finally{if(pollBusy===run)pollBusy=null;}
 }
 async function write(method,id,value,upsert=false){
- if(busy)return false;busy=true;
+ if(busy){toast("Une modification est en cours. Réessaie dans un instant.");return false;}busy=true;
  try{
   const opts={method,headers:{Prefer:upsert?"resolution=merge-duplicates,return=minimal":"return=minimal"}};
   if(method!=="DELETE")opts.body=JSON.stringify({id,value});
@@ -73,7 +74,7 @@ function groceries(){
  const c=shopping==="all"||shopping==="shared"?null:C.find(c=>String(c.id)===shopping);
  const list=shopping==="shared"?common:c?all.filter(a=>a.uses.some(x=>x.id===c.id)):all;
  const cats=[...new Set(list.map(a=>I[a.id][1]))];
- return '<h2>Épicerie</h2><p class="muted">Les ingrédients communs sont comptabilisés en quantité pour tout le monde. Les autres ont leur propre case.</p>'+tabs([["all","Tout"],["shared","Communs"],...C.map(c=>[String(c.id),c.tag])],shopping,"shopping")+'<div class="summary-line"><b>'+list.filter(complete).length+' / '+list.length+' ingrédients réglés</b>'+meter(list.filter(complete).length,list.length)+'</div>'+cats.map(cat=>'<section class="category"><h3>'+esc(cat)+'</h3>'+list.filter(a=>I[a.id][1]===cat).map(a=>groceryItem(a,c)).join("")+'</section>').join("");
+ return '<h2>Épicerie</h2><p class="muted">Tout le monde peut cocher un aliment, même pour un autre service. Indique aussi ce que tu as déjà à la maison. Les ingrédients communs sont comptabilisés en quantité pour tous.</p>'+tabs([["all","Liste totale"],["shared","Communs"],...C.map(c=>[String(c.id),c.tag])],shopping,"shopping")+'<div class="summary-line"><b>'+list.filter(complete).length+' / '+list.length+' ingrédients réglés</b>'+meter(list.filter(complete).length,list.length)+'</div>'+cats.map(cat=>'<section class="category"><h3>'+esc(cat)+'</h3>'+list.filter(a=>I[a.id][1]===cat).map(a=>groceryItem(a,c)).join("")+'</section>').join("");
 }
 const phaseName={"24":"24 décembre · À l’avance","25":"25 décembre · Mise en place","service":"25 décembre · Service"};
 function preparation(recipe=false){
@@ -119,16 +120,12 @@ document.addEventListener("click",async e=>{
  if(action==="purchase"){purchaseDialog(id);return;}
  if(action==="undo-purchase"){if(confirm("Annuler cet achat ? La quantité redeviendra nécessaire.")){const item=$("#purchase-form").dataset.id;$("#purchase-dialog").close();if(await write("DELETE",id))purchaseDialog(item);}return;}
  if(action==="close"){b.closest("dialog").close();render();return;}
- if(action==="logout"){session++;invite="";localStorage.removeItem("bistro-invite");ready=false;rows={};$("#application").hidden=true;$("#login").hidden=false;$("#invite").value="";status("Non connecté",false);return;}
  if(action==="refresh"){await sync(true);return;}
 });
 document.addEventListener("change",async e=>{
  const el=e.target;if(!el.matches("input[data-check]"))return;
  const value=el.checked,id=el.dataset.check+"-"+el.dataset.id;el.disabled=true;
  await write("POST",id,value,true);render();
-});
-$("#login-form").addEventListener("submit",async e=>{
- e.preventDefault();invite=$("#invite").value.trim();session++;if(await sync(true))localStorage.setItem("bistro-invite",invite);else localStorage.removeItem("bistro-invite");
 });
 $("#team-form").addEventListener("submit",async e=>{
  e.preventDefault();const id=e.currentTarget.dataset.id,names=$("#team-names").value.trim();if(!names)return;
@@ -141,7 +138,8 @@ $("#purchase-form").addEventListener("submit",async e=>{
  localStorage.setItem("bistro-buyer",by);
  $("#purchase-dialog").close();if(await write("POST","purchase-"+crypto.randomUUID(),{ingredient:id,amount,by})){toast("Achat enregistré pour tous les services.");}
 });
-if(location.hash.startsWith("#invite=")){try{invite=decodeURIComponent(location.hash.slice(8));$("#invite").value=invite;history.replaceState(null,"",location.pathname+location.search);}catch(e){}}
-if(invite){$("#invite").value=invite;sync(true).then(ok=>{if(ok)localStorage.setItem("bistro-invite",invite);});}
-setInterval(()=>{if(invite&&ready&&!document.hidden)sync();},5000);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&ready)sync(true);});
+localStorage.removeItem("bistro-invite");
+if(location.hash.startsWith("#invite="))history.replaceState(null,"",location.pathname+location.search);
+sync(true);
+setInterval(()=>{if(!document.hidden&&!busy)sync();},5000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&!busy)sync(true);});
