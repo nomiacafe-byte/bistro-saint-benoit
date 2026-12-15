@@ -7,7 +7,7 @@ const esc=v=>String(v??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&
 const qty=(n,u)=>new Intl.NumberFormat("fr-CA",{maximumFractionDigits:2}).format(n)+" "+(u==="unité"?(n===1?"unité":"unités"):u==="pièce"?(n===1?"pièce":"pièces"):u==="bouquet"?(n===1?"bouquet":"bouquets"):u==="paquet"?(n===1?"paquet":"paquets"):u==="feuille"?(n===1?"feuille":"feuilles"):u);
 const all=Object.keys(I).map(id=>({id,uses:C.filter(c=>id in c.ingredients),total:C.reduce((n,c)=>n+(c.ingredients[id]||0),0)}));
 const common=all.filter(a=>a.uses.length>1);
-let rows={}, page="teams", course=Number(localStorage.getItem("bistro-course"))||1, shopping=localStorage.getItem("bistro-shopping")||"all", onlyMissing=false, phase="all", ready=false,busy=false,lastDraw="",pollBusy=null, selectedTeams=new Set();
+let rows={}, page="teams", course=Number(localStorage.getItem("bistro-course"))||1, shopping=localStorage.getItem("bistro-shopping")||"all", onlyMissing=false, phase="all", ready=false,busy=false,lastDraw="",pollBusy=null;
 if(!C.some(c=>c.id===course))course=1;
 if(!["all",...C.map(c=>String(c.id))].includes(shopping))shopping="all";
 const row=id=>rows[id]?.value;
@@ -25,7 +25,7 @@ function coverage(a){
    const assigned=Math.min(n,unused),take=Math.min(assigned,left[c.id]);
    left[c.id]=round(left[c.id]-take);unused=round(unused-take);
   }
-  if(!alloc||typeof alloc!=="object")pool+=unused;
+  pool+=unused;
  }
  for(const c of a.uses){const n=Math.min(pool,left[c.id]);left[c.id]=round(left[c.id]-n);pool=round(pool-n);}
  return left;
@@ -33,13 +33,9 @@ function coverage(a){
 const remaining=(a,c=null)=>{const left=coverage(a);return c?left[c.id]||0:round(Object.values(left).reduce((x,y)=>x+y,0));};
 const complete=(a,c=null)=>a.uses.length>1?remaining(a,c)===0:row("item-"+a.id)===true;
 function teamLabel(c){return row("team-"+c.id)?.names||c.tag;}
-function selectedNeed(a,ids){
- return round(a.uses.filter(c=>ids.has(c.id)).reduce((n,c)=>n+remaining(a,c),0));
-}
-function makeAllocation(a,amount,own,ids){
+function makeAllocation(a,amount,own){
  const left=coverage(a),alloc={};let rest=amount;
- const priority=a.uses.filter(c=>ids.has(c.id)).sort((x,y)=>Number(y.id===own?.id)-Number(x.id===own?.id));
- const order=[...priority,...a.uses.filter(c=>!ids.has(c.id))];
+ const order=[...a.uses].sort((x,y)=>Number(y.id===own?.id)-Number(x.id===own?.id));
  for(const c of order){const n=Math.min(rest,left[c.id]||0);if(n>0)alloc[c.id]=round(n);rest=round(rest-n);}
  return alloc;
 }
@@ -103,7 +99,7 @@ function groceries(){
  const c=shopping==="all"||shopping==="shared"?null:C.find(c=>String(c.id)===shopping);
  const list=shopping==="shared"?common:c?all.filter(a=>a.uses.some(x=>x.id===c.id)):all, left=list.filter(a=>!complete(a,c)), visible=onlyMissing?left:list;
  const cats=[...new Set(visible.map(a=>I[a.id][1]))];
- return '<h2>Épicerie</h2><p class="muted">Coche ce que tu as. Tout se met à jour pour les autres.</p><div class="meal-grid shopping-grid">'+button("Liste totale","shopping","all",shopping==="all"?"active total":"secondary total")+C.map(x=>button(x.tag,"shopping",x.id,shopping===String(x.id)?"active":"secondary")).join("")+'</div>'+(c?'<div class="selected-meal"><b>'+esc(c.name)+'</b><small>'+esc(teamLabel(c))+'</small></div>':'')+'<div class="summary-line"><b>'+left.length+' ingrédient'+(left.length!==1?"s":"")+' à fournir</b><small>'+list.filter(a=>complete(a,c)).length+' sur '+list.length+' réglés</small>'+meter(list.filter(a=>complete(a,c)).length,list.length)+'</div>'+tabs([["all","Toute la liste"],["missing","Ce qui manque"]],onlyMissing?"missing":"all","missing")+(visible.length?cats.map(cat=>'<section class="category"><h3>'+esc(cat)+'</h3>'+visible.filter(a=>I[a.id][1]===cat).map(a=>groceryItem(a,c)).join("")+'</section>').join(""):'<article class="course"><h3>Tout est prêt!</h3><p>Il ne reste rien à acheter pour cette liste.</p></article>');
+ return '<h2>Épicerie</h2><p class="muted">Coche ce que tu as. Pour un ingrédient commun, indique simplement la quantité.</p><div class="meal-grid shopping-grid">'+button("Liste totale","shopping","all",shopping==="all"?"active total":"secondary total")+C.map(x=>button(x.tag,"shopping",x.id,shopping===String(x.id)?"active":"secondary")).join("")+'</div>'+(c?'<div class="selected-meal"><b>'+esc(c.name)+'</b><small>'+esc(teamLabel(c))+'</small></div>':'')+'<div class="summary-line"><b>'+left.length+' ingrédient'+(left.length!==1?"s":"")+' à fournir</b><small>'+list.filter(a=>complete(a,c)).length+' sur '+list.length+' réglés</small>'+meter(list.filter(a=>complete(a,c)).length,list.length)+'</div>'+tabs([["all","Toute la liste"],["missing","Ce qui manque"]],onlyMissing?"missing":"all","missing")+(visible.length?cats.map(cat=>'<section class="category"><h3>'+esc(cat)+'</h3>'+visible.filter(a=>I[a.id][1]===cat).map(a=>groceryItem(a,c)).join("")+'</section>').join(""):'<article class="course"><h3>Tout est prêt!</h3><p>Il ne reste rien à acheter pour cette liste.</p></article>');
 }
 const phaseName={"24":"24 décembre · À l’avance","25":"25 décembre · Mise en place","service":"25 décembre · Service"};
 function preparation(recipe=false){
@@ -126,46 +122,25 @@ function setShopping(id){shopping=String(id);localStorage.setItem("bistro-shoppi
 function setCourse(id){course=Number(id);localStorage.setItem("bistro-course",String(course));render();}
 function updateAmount(){
  const f=$("#purchase-form"),a=common.find(x=>x.id===f.dataset.id),own=C.find(c=>String(c.id)===f.dataset.own);if(!a)return;
- const n=Number($("#purchase-amount").value),unit=I[a.id][2],valid=Number.isFinite(n)&&n>0&&n<=100000;
- const alloc=valid?makeAllocation(a,n,own,selectedTeams):{};
- const covered=a.uses.filter(c=>remaining(a,c)>0&&(alloc[c.id]||0)>=remaining(a,c));
- const partial=a.uses.filter(c=>(alloc[c.id]||0)>0&&(alloc[c.id]||0)<remaining(a,c));
- const extra=Math.max(0,n-remaining(a));
- $("#purchase-impact").textContent=!valid?"Indique la quantité que tu as.":remaining(a)===0?"Tout est déjà réglé.":(covered.length?"Réglé : "+covered.map(c=>teamLabel(c)).join(", ")+". ":"")+(partial.length?"Reste réduit pour "+partial.map(c=>teamLabel(c)).join(", ")+". ":"")+(extra>0?qty(extra,unit)+" en surplus.":"");
- $("#purchase-submit").textContent=valid?"Confirmer "+qty(n,unit):"Confirmer";
- $("#purchase-submit").disabled=!valid||remaining(a)===0;
-}
-function updateSelection(resetAmount=true){
- const f=$("#purchase-form"),a=common.find(x=>x.id===f.dataset.id),own=C.find(c=>String(c.id)===f.dataset.own);if(!a)return;
- const options=a.uses.filter(c=>remaining(a,c)>0),max=selectedNeed(a,selectedTeams),unit=I[a.id][2],whole=remaining(a);
- $("#purchase-team-choices").innerHTML=options.map(c=>'<label class="allocation-choice"><input type="checkbox" data-allocate="'+c.id+'" '+(selectedTeams.has(c.id)?"checked":"")+'><span><b>'+esc(teamLabel(c))+(own?.id===c.id?" (ton plat)":"")+'</b><small>'+esc(c.tag)+'</small></span><strong>'+qty(remaining(a,c),unit)+'</strong></label>').join("");
- $("#purchase-all").checked=options.length>0&&options.every(c=>selectedTeams.has(c.id));
- $("#purchase-all").indeterminate=selectedTeams.size>0&&!$("#purchase-all").checked;
- $("#purchase-total").textContent=qty(whole,unit);
- $("#purchase-team-details").hidden=options.length<2;
- $("#purchase-own").hidden=!own||remaining(a,own)===0||options.length<2;
- $("#purchase-own").textContent="Mon plat · "+qty(own?remaining(a,own):0,unit);
- $("#purchase-everyone").hidden=options.length<2;
- $("#purchase-everyone").textContent="Tout le monde · "+qty(whole,unit);
- $("#purchase-amount").max="100000";
- if(resetAmount)$("#purchase-amount").value=max||"";
- $("#purchase-amount").disabled=whole===0;
- updateAmount();
+ const n=Number($("#purchase-amount").value),unit=I[a.id][2],valid=Number.isFinite(n)&&n>0&&n<=100000&&round(n)===n;
+ const left=remaining(a),after=round(left-n);
+ $("#purchase-impact").textContent=!valid?"Indique la quantité que tu as.":after===0?"✓ Réglé pour tout le monde!":"Il restera "+qty(after,unit)+" à fournir.";
+ $("#purchase-submit").textContent="Confirmer";
+ $("#purchase-submit").disabled=!valid||left===0;
 }
 function purchaseDialog(id){
  const a=common.find(x=>x.id===id);if(!a)return;
- const [name,cat,u]=I[id],own=a.uses.find(c=>String(c.id)===shopping),mine=own?remaining(a,own):0,whole=remaining(a),options=a.uses.filter(c=>remaining(a,c)>0),others=options.filter(c=>c.id!==own?.id);
+ const [name,cat,u]=I[id],own=a.uses.find(c=>String(c.id)===shopping),mine=own?remaining(a,own):0,whole=remaining(a);
  const f=$("#purchase-form");f.dataset.id=id;f.dataset.own=own?String(own.id):"";
  $("#purchase-title").textContent=name;
- $("#purchase-detail").textContent=whole===0?"Tout le monde en a assez!":own&&mine>0?(qty(mine,u)+" pour ton plat."+(others.length?" "+(others.length===1?"Un autre plat en a besoin.":others.length+" autres plats en ont besoin."):"")):own?"Ton plat est réglé. Il en manque pour les autres.":"Il manque "+qty(whole,u)+" au total.";
- selectedTeams=new Set(own&&mine>0?[own.id]:options.map(c=>c.id));
+ $("#purchase-detail").textContent=whole===0?"Tout le monde en a assez!":own&&mine>0?"Ton plat : "+qty(mine,u)+" · Toute la famille : "+qty(whole,u):"Il manque "+qty(whole,u)+" pour toute la famille.";
  $("#purchase-unit").textContent=u;
- $("#purchase-name").value=localStorage.getItem("bistro-buyer")||(own?row("team-"+own.id)?.names||"":"");
+ $("#purchase-amount").value=mine||whole||"";
+ $("#purchase-amount").disabled=whole===0;
  $("#purchase-selection").hidden=whole===0;
  $("#purchase-submit").hidden=whole===0;
- $("#purchase-team-details").open=false;
- updateSelection();
- $("#purchase-history").innerHTML=purchased(id).map(([k,v])=>'<div class="ingredient-line"><span>'+esc(v.value.by||"Famille")+' · '+qty(v.value.amount,u)+'</span>'+button("Annuler","undo-purchase",k,"subtle")+'</div>').join("")||'<p class="muted">Aucune quantité enregistrée.</p>';
+ updateAmount();
+ $("#purchase-history").innerHTML=purchased(id).map(([k,v])=>'<div class="ingredient-line"><span>'+qty(v.value.amount,u)+'</span>'+button("Annuler","undo-purchase",k,"subtle")+'</div>').join("");
  $("#purchase-history-wrap").hidden=purchased(id).length===0;
  $("#purchase-history-wrap").open=whole===0;
  $("#purchase-dialog").showModal();
@@ -183,14 +158,13 @@ document.addEventListener("click",async e=>{
  if(action==="claim"){$("#team-form").dataset.id=id;$("#team-title").textContent=C.find(c=>c.id===Number(id)).name;$("#team-names").value="";$("#team-dialog").showModal();return;}
  if(action==="release"){if(confirm("Libérer cette équipe pour les autres ?"))await write("DELETE","team-"+id);return;}
  if(action==="purchase"){purchaseDialog(id);return;}
- if(action==="quantity-preset"){const f=$("#purchase-form"),a=common.find(x=>x.id===f.dataset.id),own=C.find(c=>String(c.id)===f.dataset.own);if(!a)return;selectedTeams=new Set(id==="own"&&own?[own.id]:a.uses.filter(c=>remaining(a,c)>0).map(c=>c.id));updateSelection();return;}
  
  if(action==="undo-purchase"){if(confirm("Annuler cette quantité ? Les listes seront recalculées.")){const item=$("#purchase-form").dataset.id;$("#purchase-dialog").close();if(await write("DELETE",id))purchaseDialog(item);}return;}
  if(action==="close"){b.closest("dialog").close();render();return;}
  if(action==="refresh"){await sync(true);return;}
 });
 document.addEventListener("change",async e=>{
- const el=e.target;if(el.id==="purchase-all"||el.dataset.allocate){const a=common.find(x=>x.id===$("#purchase-form").dataset.id);if(!a)return;if(el.id==="purchase-all"){selectedTeams=new Set(el.checked?a.uses.filter(c=>remaining(a,c)>0).map(c=>c.id):[]);}else{const id=Number(el.dataset.allocate);if(el.checked)selectedTeams.add(id);else selectedTeams.delete(id);}updateSelection();return;}if(el.id==="shopping-filter"){shopping=el.value;render();return;}if(el.id==="course-filter"){setCourse(el.value);return;}if(!el.matches("input[data-check]"))return;
+ const el=e.target;if(el.id==="shopping-filter"){shopping=el.value;render();return;}if(el.id==="course-filter"){setCourse(el.value);return;}if(!el.matches("input[data-check]"))return;
  const value=el.checked,id=el.dataset.check+"-"+el.dataset.id;el.disabled=true;
  await write("POST",id,value,true);render();
 });
@@ -200,14 +174,14 @@ $("#team-form").addEventListener("submit",async e=>{
 });
 $("#purchase-amount").addEventListener("input",updateAmount);
 $("#purchase-form").addEventListener("submit",async e=>{
- e.preventDefault();const f=e.currentTarget,id=f.dataset.id,amount=Number($("#purchase-amount").value),by=$("#purchase-name").value.trim(),own=C.find(c=>String(c.id)===f.dataset.own),a=common.find(x=>x.id===id),ids=new Set(selectedTeams),submit=$("#purchase-submit");
+ e.preventDefault();const f=e.currentTarget,id=f.dataset.id,amount=Number($("#purchase-amount").value),own=C.find(c=>String(c.id)===f.dataset.own),a=common.find(x=>x.id===id),submit=$("#purchase-submit");
  if(!a||!Number.isFinite(amount)||amount<=0||amount>100000){toast("Indique une quantité valide.");return;}
  if(submit.disabled)return;submit.disabled=true;
  try{
  if(!await sync(true)){toast("Vérifie ta connexion avant de confirmer.");return;}
  if(remaining(a)===0){$("#purchase-dialog").close();toast("Cet ingrédient est déjà réglé.");return;}
- const allocations=makeAllocation(a,amount,own,ids);
- if(await write("POST","purchase-"+crypto.randomUUID(),{ingredient:id,amount,by,allocations})){
+ const allocations=makeAllocation(a,amount,own);
+ if(await write("POST","purchase-"+crypto.randomUUID(),{ingredient:id,amount,allocations})){
  $("#purchase-dialog").close();toast("Quantité cochée. Toutes les listes sont à jour.");
  }
  }finally{updateAmount();}
