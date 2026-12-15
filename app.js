@@ -125,7 +125,7 @@ function updateAmount(){
  const n=Number($("#purchase-amount").value),unit=I[a.id][2],valid=Number.isFinite(n)&&n>0&&n<=100000&&round(n)===n;
  const left=remaining(a),after=round(left-n);
  $("#purchase-impact").textContent=!valid?"Indique la quantité que tu as.":after===0?"✓ Réglé pour tout le monde!":"Il restera "+qty(after,unit)+" à fournir.";
- $("#purchase-submit").textContent="Confirmer";
+ $("#purchase-submit").textContent=valid?"Confirmer "+qty(n,unit):"Confirmer";
  $("#purchase-submit").disabled=!valid||left===0;
 }
 function purchaseDialog(id){
@@ -135,6 +135,11 @@ function purchaseDialog(id){
  $("#purchase-title").textContent=name;
  $("#purchase-detail").textContent=whole===0?"Tout le monde en a assez!":own&&mine>0?"Ton plat : "+qty(mine,u)+" · Toute la famille : "+qty(whole,u):"Il manque "+qty(whole,u)+" pour toute la famille.";
  $("#purchase-unit").textContent=u;
+ $("#purchase-own").hidden=!(mine>0&&mine<whole);
+ $("#purchase-own").textContent="Mon plat · "+qty(mine,u);
+ $("#purchase-everyone").hidden=!(mine>0&&mine<whole);
+ $("#purchase-everyone").textContent="Tous · "+qty(whole,u);
+ $("#purchase-presets").hidden=!(mine>0&&mine<whole);
  $("#purchase-amount").value=mine||whole||"";
  $("#purchase-amount").disabled=whole===0;
  $("#purchase-selection").hidden=whole===0;
@@ -158,6 +163,7 @@ document.addEventListener("click",async e=>{
  if(action==="claim"){$("#team-form").dataset.id=id;$("#team-title").textContent=C.find(c=>c.id===Number(id)).name;$("#team-names").value="";$("#team-dialog").showModal();return;}
  if(action==="release"){if(confirm("Libérer cette équipe pour les autres ?"))await write("DELETE","team-"+id);return;}
  if(action==="purchase"){purchaseDialog(id);return;}
+ if(action==="quantity-preset"){const f=$("#purchase-form"),a=common.find(x=>x.id===f.dataset.id),own=C.find(c=>String(c.id)===f.dataset.own);if(!a)return;$("#purchase-amount").value=id==="own"&&own?remaining(a,own):remaining(a);updateAmount();return;}
  
  if(action==="undo-purchase"){if(confirm("Annuler cette quantité ? Les listes seront recalculées.")){const item=$("#purchase-form").dataset.id;$("#purchase-dialog").close();if(await write("DELETE",id))purchaseDialog(item);}return;}
  if(action==="close"){b.closest("dialog").close();render();return;}
@@ -175,7 +181,7 @@ $("#team-form").addEventListener("submit",async e=>{
 $("#purchase-amount").addEventListener("input",updateAmount);
 $("#purchase-form").addEventListener("submit",async e=>{
  e.preventDefault();const f=e.currentTarget,id=f.dataset.id,amount=Number($("#purchase-amount").value),own=C.find(c=>String(c.id)===f.dataset.own),a=common.find(x=>x.id===id),submit=$("#purchase-submit");
- if(!a||!Number.isFinite(amount)||amount<=0||amount>100000){toast("Indique une quantité valide.");return;}
+ if(!a||!Number.isFinite(amount)||amount<=0||amount>100000||round(amount)!==amount){toast("Indique une quantité valide.");return;}
  if(submit.disabled)return;submit.disabled=true;
  try{
  if(!await sync(true)){toast("Vérifie ta connexion avant de confirmer.");return;}
